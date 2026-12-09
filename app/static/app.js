@@ -5,11 +5,13 @@ import {
   isTooShort,
   pickMimeType,
 } from "./text.js";
+import { uploadAudio } from "./api.js";
+import { startCapture } from "./recorder.js";
 
 const buttons = [...document.querySelectorAll("button.mic")];
 
 // Só um campo grava ou transcreve por vez.
-// active = { button, state: "starting" | "recording" | "transcribing", recorder? }
+// active = { button, state: "starting" | "recording" | "transcribing", stop? }
 let active = null;
 
 function uiFor(button) {
@@ -44,6 +46,12 @@ function seconds(ms) {
   })} s`;
 }
 
+const CAPTURE_MESSAGES = {
+  denied: "Permissão de microfone negada. Libere nas configurações do navegador.",
+  unavailable: "Não foi possível acessar o microfone.",
+  "start-failed": "Não foi possível iniciar a gravação.",
+};
+
 async function startRecording(button) {
   const ui = uiFor(button);
   ui.metrics("");
@@ -60,56 +68,37 @@ async function startRecording(button) {
   setActive({ button, state: "starting" });
   ui.status("Abrindo o microfone…");
 
-  let stream;
+  const mimeType = pickMimeType((t) => MediaRecorder.isTypeSupported(t));
+  let capture;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    capture = await startCapture({
+      getUserMedia: () => navigator.mediaDevices.getUserMedia({ audio: true }),
+      createRecorder: (stream) => new MediaRecorder(stream, mimeType ? { mimeType } : undefined),
+      pageEvents: document,
+    });
   } catch (err) {
-    ui.status(
-      err?.name === "NotAllowedError"
-        ? "Permissão de microfone negada. Libere nas configurações do navegador."
-        : "Não foi possível acessar o microfone.",
-    );
+    ui.status(CAPTURE_MESSAGES[err?.code] ?? CAPTURE_MESSAGES["start-failed"]);
     setActive(null);
     return;
   }
 
-  const mimeType = pickMimeType((t) => MediaRecorder.isTypeSupported(t));
-  const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-  const chunks = [];
   const startedAt = performance.now();
-
-  const stop = () => {
-    if (recorder.state !== "inactive") recorder.stop();
-  };
-
+  const showElapsed = (elapsed) =>
+    ui.status(`Gravando ${formatDuration(elapsed)} — toque em 🎤 para terminar`);
   const timer = setInterval(() => {
     const elapsed = performance.now() - startedAt;
-    ui.status(`Gravando ${formatDuration(elapsed)} — toque em 🎤 para terminar`);
-    if (elapsed >= MAX_RECORDING_MS) stop();
+    showElapsed(elapsed);
+    if (elapsed >= MAX_RECORDING_MS) capture.stop();
   }, 250);
 
-  recorder.ondataavailable = (e) => {
-    if (e.data && e.data.size > 0) chunks.push(e.data);
-  };
+  setActive({ button, state: "recording", stop: capture.stop });
+  showElapsed(0);
 
-  // Dispara tanto no toque do usuário quanto quando o sistema encerra a gravação
-  // (celular bloqueado, microfone revogado, limite de tempo).
-  recorder.onstop = () => {
-    const stoppedAt = performance.now();
-    clearInterval(timer);
-    stream.getTracks().forEach((t) => t.stop());
-    const durationMs = stoppedAt - startedAt;
-    const type = recorder.mimeType || mimeType || "audio/webm";
-    finishRecording(button, new Blob(chunks, { type }), durationMs, stoppedAt);
-  };
-
-  for (const track of stream.getAudioTracks()) {
-    track.addEventListener("ended", stop);
-  }
-
-  recorder.start(1000);
-  setActive({ button, state: "recording", recorder });
-  ui.status(`Gravando ${formatDuration(0)} — toque em 🎤 para terminar`);
+  // Resolve tanto no toque do usuário quanto quando a gravação é encerrada sozinha
+  // (limite de tempo, celular bloqueado, troca de app, microfone revogado).
+  const { blob, durationMs, stoppedAt } = await capture.done;
+  clearInterval(timer);
+  await finishRecording(button, blob, durationMs, stoppedAt);
 }
 
 async function finishRecording(button, blob, durationMs, stoppedAt) {
@@ -124,43 +113,23 @@ async function finishRecording(button, blob, durationMs, stoppedAt) {
   setActive({ button, state: "transcribing" });
   ui.status("Transcrevendo…");
 
-  const body = new FormData();
-  body.append("audio", blob, "gravacao");
-
-  let response;
-  try {
-    response = await fetch("/api/transcribe", { method: "POST", body });
-  } catch {
-    ui.status("Sem conexão com o servidor.");
-    setActive(null);
-    return;
-  }
-
-  let data = null;
-  try {
-    data = await response.json();
-  } catch {
-    // corpo não-JSON: tratado abaixo como erro inesperado
-  }
-
-  if (!response.ok || data === null) {
-    ui.status(
-      typeof data?.detail === "string" ? data.detail : `Erro inesperado (${response.status}).`,
-    );
+  const result = await uploadAudio(blob);
+  if (!result.ok) {
+    ui.status(result.message);
     setActive(null);
     return;
   }
 
   const waitMs = performance.now() - stoppedAt;
   ui.metrics(
-    `Áudio ${formatDuration(durationMs)} · espera ${seconds(waitMs)} (Groq ${seconds(data.provider_ms)})`,
+    `Áudio ${formatDuration(durationMs)} · espera ${seconds(waitMs)} (Groq ${seconds(result.providerMs)})`,
   );
 
-  if (!data.text) {
+  if (!result.text) {
     ui.status("Nenhuma fala detectada.");
   } else {
     // Lê o valor atual do campo agora, preservando o que foi digitado durante a transcrição.
-    ui.input.value = appendTranscript(ui.input.value, data.text);
+    ui.input.value = appendTranscript(ui.input.value, result.text);
     ui.input.dispatchEvent(new Event("input", { bubbles: true }));
     ui.status("");
   }
@@ -172,7 +141,7 @@ for (const button of buttons) {
     if (active === null) {
       startRecording(button);
     } else if (active.button === button && active.state === "recording") {
-      active.recorder.stop();
+      active.stop();
     }
   });
 }
