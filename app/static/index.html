@@ -1,5 +1,48 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><title>Formulário por voz</title></head>
-<body><h1>Formulário por voz</h1></body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Formulário por voz</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Formulário por voz</h1>
+    <p class="hint">Toque em 🎤, fale e toque de novo para terminar. O texto é adicionado ao final do campo e pode ser editado.</p>
+
+    <form autocomplete="off" onsubmit="return false">
+      <div class="field">
+        <label for="nome">Nome</label>
+        <div class="row">
+          <input id="nome" type="text">
+          <button type="button" class="mic" data-target="nome" aria-label="Ditar Nome">🎤</button>
+        </div>
+        <span class="status" role="status" aria-live="polite"></span>
+        <small class="metrics"></small>
+      </div>
+
+      <div class="field">
+        <label for="descricao">Descreva o problema</label>
+        <div class="row">
+          <textarea id="descricao" rows="6"></textarea>
+          <button type="button" class="mic" data-target="descricao" aria-label="Ditar Descreva o problema">🎤</button>
+        </div>
+        <span class="status" role="status" aria-live="polite"></span>
+        <small class="metrics"></small>
+      </div>
+
+      <div class="field">
+        <label for="comentarios">Comentários adicionais</label>
+        <div class="row">
+          <textarea id="comentarios" rows="6"></textarea>
+          <button type="button" class="mic" data-target="comentarios" aria-label="Ditar Comentários adicionais">🎤</button>
+        </div>
+        <span class="status" role="status" aria-live="polite"></span>
+        <small class="metrics"></small>
+      </div>
+    </form>
+  </main>
+</body>
 </html>
